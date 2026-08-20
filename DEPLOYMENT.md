@@ -149,7 +149,7 @@ sudo bash deploy/restore.sh /opt/backup/togaf_<时间戳>.tar.gz
 **在线一键签发并部署**（服务器上、项目根目录）：
 
 ```bash
-# 1) 配置域名（.env 已默认填 yahui.org.cn，可按需改 EMAIL 邮箱）
+# 1) 配置域名（.env 已默认填 togaf.yahui.org.cn，可按需改 EMAIL 邮箱）
 cp deploy/.env.example deploy/.env
 vi deploy/.env
 
@@ -175,8 +175,9 @@ sudo systemctl status certbot.timer   # 查看定时器
 ```
 
 ### 8.5 域名解析（若还没做）
-- 阿里云 → 域名 → 解析设置 → 添加 **A 记录**：`@`（及可选 `www`）→ ECS 公网 IP。
-- 解析生效后浏览器访问 `https://<域名>`（80 会自动跳 443）。
+- 阿里云 → 域名（yahui.org.cn）→ 解析设置 → 添加 **A 记录**：主机记录填 `togaf` → 记录值填 ECS 公网 IP（TTL 默认即可）。
+- 解析生效后浏览器访问 `https://togaf.yahui.org.cn`（80 会自动跳 443）。
+- 验证：`dig +short togaf.yahui.org.cn` 应显示本 ECS 公网 IP。
 
 ### 8.6 自检清单
 
