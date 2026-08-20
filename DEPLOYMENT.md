@@ -140,48 +140,51 @@ sudo bash deploy/restore.sh /opt/backup/togaf_<时间戳>.tar.gz
 - 需准备好：身份证/营业执照、服务器纯内地、域名。
 - 备案通过后 EA 会短信通知，域名才能正常绑定公网访问。等待期（1~4 周）内 P1 的平台照常可用，不会停。
 
-### 8.3 申请免费 SSL 证书
-- 阿里云控制台 →「数字证书管理服务」→ **免费证书** → 申请（DV 证书，1 年期）。
-- 证书校验方式选 **DNS 验证**：按提示在你域名的解析记录里加一条 TXT 记录，等待签发（几分钟~几小时）。
+### 8.3 用 certbot Webroot 方式申请免费证书（推荐，不需 DNS 改动）
 
-### 8.4 下载并上传证书
-- 证书签发后，在证书详情里**下载 → 选择「Nginx」格式**，得到两个文件，重命名：
-  - 证书链 + 域名证书 → `fullchain.pem`
-  - 私钥 → `privkey.pem`
-- 上传到服务器 `deploy/certs/` 目录（该目录被 gitignore，不会误提交）：
+> 证书用 **Let's Encrypt**（certbot）通过 **HTTP-01 / webroot** 方式签发：certbot 往服务器 `deploy/webroot/` 写一个校验 token，Nginx 在 80 端口的 `/.well-known/acme-challenge/` 提供它，Let's Encrypt 访问 `http://<域名>/.well-known/acme-challenge/` 验证你持有该域名。全程不碰 DNS 解析、无需手动下载证书，**续期全自动**。
+>
+> 前置条件：域名已 A 记录解析到本 ECS 公网 IP、安全组已放行 `80/443`。
+
+**在线一键签发并部署**（服务器上、项目根目录）：
 
 ```bash
-mkdir -p deploy/certs
-# 用 scp 或控制台上传两个文件到此目录
-```
-
-> ⚠️ Nginx 对证书格式敏感：`fullchain.pem` 必须包含**完整证书链**（域名证书 + 中间证书，通常阿里云下载包里的 `.pem` 已含链）；私钥与证书需一一对应，否则 Nginx 会拒绝启动。
-
-### 8.5 配置生产环境变量并启动
-
-编辑 `deploy/.env`（从 `deploy/.env.example` 复制），填入真实域名：
-
-```bash
+# 1) 配置域名（.env 已默认填 yahui.org.cn，可按需改 EMAIL 邮箱）
 cp deploy/.env.example deploy/.env
-vi deploy/.env        # DOMAIN、CORS_ORIGINS 改成你的域名
+vi deploy/.env
+
+# 2) 首次部署或换证书：get 证书 + 完成 HTTPS 部署（一次搞定）
+bash deploy/issue-cert.sh
 ```
 
-启动生产版（`compose.prod.yaml`：Nginx 终止 SSL，80→443 强制跳转）：
+`issue-cert.sh` 做了这些事：
+1. 无证书时先用**纯 HTTP 的 Nginx 配置**启动（这个阶段不需要证书）。
+2. 运行 `certbot certonly --webroot -d 域名`，经 `/.well-known/acme-challenge/` 校验并签发。
+3. 签发成功自动切换到 **SSL 配置** 并 `nginx -s reload` **热加载（零停机）**。
+4. 启用 `certbot.timer` + 续期 deploy-hook：到期前自动续期并重载 Nginx。
+
+### 8.4 证书的存放与自动续期
+
+- 证书存服务器 `/etc/letsencrypt/live/<域名>/`，通过目录挂载给 Nginx 容器读取（live 与 archive 在同一挂载下，符号链接可正常解析）。
+- Let's Encrypt 证书有效期 90 天，`certbot.timer` 每日检查、到期前 30 天自动续期，续期后 deploy-hook 自动 `nginx -s reload`，**无需停机也无需动 Docker**。
+- 手动触发续期演练：
 
 ```bash
-bash deploy/deploy.prod.sh
+certbot renew --dry-run      # 演练，不实际申请
+sudo systemctl status certbot.timer   # 查看定时器
 ```
 
-### 8.6 域名解析
+### 8.5 域名解析（若还没做）
 - 阿里云 → 域名 → 解析设置 → 添加 **A 记录**：`@`（及可选 `www`）→ ECS 公网 IP。
-- 生效后浏览器访问 `https://<域名>`，即可用 HTTPS 进入平台。
+- 解析生效后浏览器访问 `https://<域名>`（80 会自动跳 443）。
 
-### 8.7 自检清单
+### 8.6 自检清单
 
 ```bash
 curl -f https://<域名>/health          # 后端健康
 curl -I https://<域名>/api/docs        # API 文档
-# 浏览器确认：地址栏小锁，80 访问会自动跳到 443
+# 浏览器确认：地址栏小锁，80 访问自动跳 443
+# 证书详情：curl -vI https://<域名>/ 2>&1 | grep -i 'subject:\|issuer:'
 ```
 
 ## 9. 日常维护
@@ -216,8 +219,9 @@ curl -I https://<域名>/api/docs        # API 文档
 |---|---|
 | 打不开 8080 | 安全组是否放行 8080/80/443；`docker compose ps` 状态；`docker compose logs` 看报错 |
 | `curl http://IP/health` 失败 | 是否已起 backend；健康检测无输出=失败 |
-| Nginx 起不来 | 查看 certs 文件名是否与 `compose.prod.yaml` 一致；私钥/证书是否匹配；证书链是否完整 |
-| HTTPS 页面 "不安全"/证书异常 | 域名解析是否已生效；证书是否含中间链；证书与域名是否匹配 |
+| issue-cert.sh 签发失败 | ①`dig +short 域名` 是否=本机 IP ②`curl -I http://域名/.well-known/acme-challenge/` 是否 200 ③日志 `docker compose logs frontend` ④Let's Encrypt 限频（一周 5 张） |
+| HTTPS 页面 "不安全"/证书异常 | ①域名解析生效（`dig +short`）②证书 SAN 是否含你的域名（`openssl x509 -in /etc/letsencrypt/live/<域名>/fullchain.pem -noout -text \| grep DNS`）③签发是否成功 |
+| 证书到期没人管 | 确认 `systemctl status certbot.timer` 存活；`certbot renew --dry-run` 演练；deploy-hook 存在 `/etc/letsencrypt/renewal-hooks/deploy/99-togaf-reload.sh` |
 | 备案通过前访问被拦截 | 备案未完成前域名解析到内地 IP 会被阻断，属正常，P1 IP:8080 不受影响 |
 | 忘记密码/被锁 | 控制台「重置实例密码」，或安全组临时放行你的 IP 用旧会话恢复 |
 
@@ -225,12 +229,19 @@ curl -I https://<域名>/api/docs        # API 文档
 
 ```
 compose.yaml           # 本地/开发/P1 启动（8080）
-compose.prod.yaml      # 生产 HTTPS 启动（80+443，SSL 终止）
+compose.prod.yaml      # 生产启动（80+443；挂载 letsencrypt 证书 + webroot + 生成式 nginx 配置）
 deploy/
- ├─ .env.example       # 生产环境变量模板（DOMAIN、CORS）→ 拷贝为 .env
- ├─ nginx.prod.conf    # 生产 Nginx：443 SSL + 80 跳转 + /api/ 反代
- ├─ provision.sh       # 服务器装 Docker（Ubuntu）
- ├─ deploy.prod.sh     # 生产构建并启动（校验证书）
+ ├─ .env.example       # 生产环境变量模板（DOMAIN、EMAIL、CORS）→ 拷贝为 .env
+ ├─ nginx.templates/   # Nginx 配置模板（不入库成品）
+ │    ├─ http.conf     # 纯 HTTP 阶段（certbot 首次签发用）
+ │    └─ ssl.conf      # 生产 SSL：443 + 80 跳转 + ACME 路径 + /api/ 反代
+ ├─ provision.sh       # 服务器装 Docker（Ubuntu 22.04+）
+ ├─ issue-cert.sh      # certbot webroot 一键签发 + HTTPS 部署 + 自动续期（首次推荐）
+ ├─ deploy.prod.sh     # 生产构建并启动（已有证书时重部署）
  ├─ backup.sh          # 备份数据卷 → /opt/backup
  └─ restore.sh         # 从备份恢复数据卷
+ 运行期生成（不入库、不进 GitHub）：
+ ├─ deploy/.env              # 实际域名/邮箱/CORS
+ ├─ deploy/nginx/default.conf # 脚本从模板生成的当前 Nginx 配置
+ └─ deploy/webroot/          # certbot --webroot 校验文件
 ```

@@ -11,4 +11,6 @@ frontend/dist/
 # 部署（勿提交服务器实际配置与证书）
 deploy/.env
 deploy/certs/
+deploy/nginx/default.conf
+deploy/webroot/
 
