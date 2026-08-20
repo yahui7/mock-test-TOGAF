@@ -1,0 +1,14 @@
+.env
+__pycache__/
+*.py[cod]
+.pytest_cache/
+backend/.venv/
+.venv/
+backend/data/
+frontend/node_modules/
+frontend/dist/
+
+# 部署（勿提交服务器实际配置与证书）
+deploy/.env
+deploy/certs/
+

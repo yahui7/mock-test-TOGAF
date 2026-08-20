@@ -1,0 +1,25 @@
+# 统一行尾：源码/文档按文本处理，sh 脚本强制 LF（避免部署到 Linux 时报错）
+* text=auto
+
+*.sh  text eol=lf
+*.py  text eol=lf
+*.ts  text eol=lf
+*.tsx text eol=lf
+*.json text eol=lf
+*.yaml text eol=lf
+*.yml  text eol=lf
+*.md  text eol=lf
+*.conf text eol=lf
+*.cfg  text eol=lf
+Dockerfile text eol=lf
+.gitignore text eol=lf
+.env.example eol=lf
+
+# 二进制（确保不按文本处理）
+*.png  binary
+*.jpg  binary
+*.jpeg binary
+*.gif  binary
+*.ico  binary
+*.db   binary
+*.tar.gz binary
